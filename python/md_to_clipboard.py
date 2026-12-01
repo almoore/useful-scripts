@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render Markdown to HTML and put it on the macOS clipboard as rich text.
+"""Render Markdown or Jira wiki markup to HTML and put it on the macOS clipboard.
 
 Chat apps like Microsoft Teams format pasted HTML but show pasted Markdown as
 raw text. This does what copying from an editor's Markdown preview does: the
@@ -8,18 +8,26 @@ plain-text flavor with the original Markdown as a fallback.
 
 Supports tables, fenced code blocks and nested lists.
 
+Jira's comment editor has the same problem but a different input language:
+drafts there are wiki markup (`h4.`, `*bold*`, `{{code}}`, `||tables||`), which
+a Markdown renderer mangles. Pass --wiki, or invoke as `jira2clip`, for that.
+
 Usage:
     md_to_clipboard.py draft.md              # copy rendered draft.md
     cat draft.md | md_to_clipboard.py        # read from stdin
     md_to_clipboard.py draft.md --html       # print the HTML instead of copying
+    md_to_clipboard.py --wiki draft.txt      # treat input as Jira wiki markup
+    jira2clip draft.txt                      # same, via the symlinked name
 
 Requires: markdown (pip install markdown); macOS (uses osascript)
 """
 
 import argparse
+import os
 import subprocess
 import sys
 
+import jira_wiki
 import markdown
 
 
@@ -40,9 +48,17 @@ def copy_to_clipboard(html, plain):
 
 
 def main():
+    # Invoked as jira2clip, default to wiki markup; --markdown still overrides.
+    wiki_default = "jira" in os.path.basename(sys.argv[0]).lower()
+
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("file", nargs="?", help="Markdown file (default: stdin)")
+    parser.add_argument("file", nargs="?", help="input file (default: stdin)")
     parser.add_argument("--html", action="store_true", help="print the HTML instead of copying")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--wiki", dest="wiki", action="store_true", default=wiki_default,
+                      help="treat input as Jira wiki markup")
+    mode.add_argument("--markdown", dest="wiki", action="store_false",
+                      help="treat input as Markdown (default unless invoked as jira2clip)")
     args = parser.parse_args()
 
     if args.file and args.file != "-":
@@ -51,13 +67,20 @@ def main():
     else:
         md_text = sys.stdin.read()
 
-    html = render(md_text)
+    if args.wiki:
+        html = jira_wiki.render(md_text)
+        plain = jira_wiki.to_plain(md_text)
+    else:
+        html = render(md_text)
+        plain = md_text
+
     if args.html:
         print(html)
         return
 
-    copy_to_clipboard(html, md_text)
-    print(f"Copied {len(html)} bytes of HTML to the clipboard", file=sys.stderr)
+    copy_to_clipboard(html, plain)
+    kind = "Jira wiki" if args.wiki else "Markdown"
+    print(f"Copied {len(html)} bytes of HTML ({kind}) to the clipboard", file=sys.stderr)
 
 
 if __name__ == "__main__":
